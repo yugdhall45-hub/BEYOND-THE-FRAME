@@ -425,6 +425,7 @@ app.get("/api/photographs", async (req, res) => {
     const search = String(req.query.search ?? "");
     const sort = req.query.sort === "trending" ? "trending" : "latest";
     const featuredOnly = req.query.featured === "true";
+    const authorId = req.query.authorId ? String(req.query.authorId) : null;
     const limit = req.query.limit ? Number(req.query.limit) : null;
 
     const conditions = ["p.moderation_status <> 'hidden'"];
@@ -434,6 +435,10 @@ app.get("/api/photographs", async (req, res) => {
     if (category && category !== "All") {
       conditions.push(`p.category = $${idx++}`);
       params.push(category);
+    }
+    if (authorId) {
+      conditions.push(`p.user_id = $${idx++}`);
+      params.push(authorId);
     }
     if (featuredOnly) conditions.push("p.is_featured = true");
     if (search.trim()) {
@@ -921,6 +926,69 @@ app.patch("/api/profiles/me", async (req, res) => {
   }
 });
 
+async function getUserBundleData(pool, targetUserId, viewerId) {
+  const [photosRes, interpRes, savedRes, followersRes, followingRes] = await Promise.all([
+    pool.query(
+      "SELECT * FROM beyond_the_frame.photographs WHERE user_id = $1 AND moderation_status <> 'hidden' ORDER BY created_at DESC",
+      [targetUserId]
+    ),
+    pool.query(
+      `SELECT i.*, p.title AS photo_title, p.image_url AS photo_image_url, p.category AS photo_category, pr.username AS photo_author_username
+       FROM beyond_the_frame.interpretations i
+       JOIN beyond_the_frame.photographs p ON p.id = i.photograph_id
+       JOIN beyond_the_frame.profiles pr ON pr.id = p.user_id
+       WHERE i.user_id = $1 AND i.moderation_status <> 'hidden' AND p.moderation_status <> 'hidden'
+       ORDER BY i.created_at DESC`,
+      [targetUserId]
+    ),
+    pool.query(
+      `SELECT DISTINCT ON (p.id) p.*
+       FROM beyond_the_frame.collection_items ci
+       JOIN beyond_the_frame.photographs p ON p.id = ci.photograph_id
+       WHERE ci.user_id = $1 AND p.moderation_status <> 'hidden'
+       ORDER BY p.id, ci.created_at DESC`,
+      [targetUserId]
+    ),
+    pool.query(
+      `SELECT pr.* FROM beyond_the_frame.follows f JOIN beyond_the_frame.profiles pr ON pr.id = f.follower_id
+       WHERE f.following_id = $1 ORDER BY f.created_at DESC`,
+      [targetUserId]
+    ),
+    pool.query(
+      `SELECT pr.* FROM beyond_the_frame.follows f JOIN beyond_the_frame.profiles pr ON pr.id = f.following_id
+       WHERE f.follower_id = $1 ORDER BY f.created_at DESC`,
+      [targetUserId]
+    ),
+  ]);
+
+  const [photographs, saved, followers, following] = await Promise.all([
+    Promise.all(photosRes.rows.map((r) => hydratePhotograph(pool, r, viewerId))),
+    Promise.all(savedRes.rows.map((r) => hydratePhotograph(pool, r, viewerId))),
+    Promise.all(followersRes.rows.map((r) => rowToProfile(pool, r, viewerId))),
+    Promise.all(followingRes.rows.map((r) => rowToProfile(pool, r, viewerId))),
+  ]);
+
+  const interpretations = interpRes.rows.map((row) => ({
+    id: String(row.id),
+    photograph_id: String(row.photograph_id),
+    user_id: String(row.user_id),
+    content: String(row.content),
+    emotion: String(row.emotion),
+    moderation_status: String(row.moderation_status),
+    created_at: new Date(row.created_at).toISOString(),
+    updated_at: new Date(row.updated_at).toISOString(),
+    photograph: {
+      id: String(row.photograph_id),
+      title: String(row.photo_title),
+      image_url: String(row.photo_image_url),
+      category: String(row.photo_category),
+      author_username: String(row.photo_author_username),
+    },
+  }));
+
+  return { photographs, interpretations, saved, followers, following };
+}
+
 app.get("/api/profiles/:username", async (req, res) => {
   try {
     const pool = await ensureDb();
@@ -931,15 +999,71 @@ app.get("/api/profiles/:username", async (req, res) => {
     );
     if (!pRes.rows[0]) return res.status(404).json({ error: "Photographer not found." });
     const profile = await rowToProfile(pool, pRes.rows[0], viewerId);
-    const photosRes = await pool.query(
-      "SELECT * FROM beyond_the_frame.photographs WHERE user_id = $1 AND moderation_status <> 'hidden' ORDER BY created_at DESC",
-      [profile.id]
-    );
-    const photographs = await Promise.all(photosRes.rows.map((r) => hydratePhotograph(pool, r, viewerId)));
-    res.json({ profile, photographs });
+    const hidePrivate = profile.is_private && viewerId !== profile.id;
+    if (hidePrivate) {
+      return res.json({
+        profile: { ...profile, bio: "This photographer's profile is set to private." },
+        photographs: [],
+        interpretations: [],
+        saved: [],
+        followers: [],
+        following: [],
+      });
+    }
+    const bundle = await getUserBundleData(pool, profile.id, viewerId);
+    res.json({ profile, ...bundle });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Failed to load profile." });
+  }
+});
+
+app.get("/api/dashboard", async (req, res) => {
+  try {
+    const uid = extractUserIdFromRequest(req);
+    if (!uid) return res.status(401).json({ error: "Authentication required." });
+    const pool = await ensureDb();
+    const [bundle, colRes, notifRes] = await Promise.all([
+      getUserBundleData(pool, uid, uid),
+      pool.query(
+        "SELECT c.*, (SELECT COUNT(*) FROM beyond_the_frame.collection_items ci WHERE ci.collection_id = c.id) AS items_count FROM beyond_the_frame.collections c WHERE c.user_id = $1 ORDER BY c.created_at ASC",
+        [uid]
+      ),
+      pool.query(
+        "SELECT * FROM beyond_the_frame.notifications WHERE recipient_id = $1 ORDER BY created_at DESC LIMIT 40",
+        [uid]
+      ),
+    ]);
+    const notifications = await Promise.all(
+      notifRes.rows.map(async (r) => {
+        const [aRes, phRes] = await Promise.all([
+          pool.query("SELECT * FROM beyond_the_frame.profiles WHERE id = $1", [String(r.actor_id)]),
+          r.photograph_id
+            ? pool.query("SELECT id, title, image_url FROM beyond_the_frame.photographs WHERE id = $1", [
+                String(r.photograph_id),
+              ])
+            : Promise.resolve({ rows: [] }),
+        ]);
+        return {
+          ...r,
+          created_at: new Date(r.created_at).toISOString(),
+          actor: aRes.rows[0] ? await rowToProfile(pool, aRes.rows[0], uid) : undefined,
+          photograph: phRes.rows[0] ?? null,
+        };
+      })
+    );
+    res.json({
+      photos: bundle.photographs,
+      interpretations: bundle.interpretations,
+      saved: bundle.saved,
+      collections: colRes.rows,
+      followers: bundle.followers,
+      following: bundle.following,
+      notifications,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to load dashboard." });
   }
 });
 
@@ -1028,8 +1152,26 @@ app.get("/api/notifications", async (req, res) => {
       "SELECT * FROM beyond_the_frame.notifications WHERE recipient_id = $1 ORDER BY created_at DESC LIMIT 40",
       [uid]
     );
-    const unread_count = r.rows.filter((n) => !n.is_read).length;
-    res.json({ notifications: r.rows, unread_count });
+    const notifications = await Promise.all(
+      r.rows.map(async (n) => {
+        const [aRes, phRes] = await Promise.all([
+          pool.query("SELECT * FROM beyond_the_frame.profiles WHERE id = $1", [String(n.actor_id)]),
+          n.photograph_id
+            ? pool.query("SELECT id, title, image_url FROM beyond_the_frame.photographs WHERE id = $1", [
+                String(n.photograph_id),
+              ])
+            : Promise.resolve({ rows: [] }),
+        ]);
+        return {
+          ...n,
+          created_at: new Date(n.created_at).toISOString(),
+          actor: aRes.rows[0] ? await rowToProfile(pool, aRes.rows[0], uid) : undefined,
+          photograph: phRes.rows[0] ?? null,
+        };
+      })
+    );
+    const unread_count = notifications.filter((n) => !n.is_read).length;
+    res.json({ notifications, unread_count });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Failed to load notifications." });

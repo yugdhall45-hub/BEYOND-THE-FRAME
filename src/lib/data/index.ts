@@ -1,13 +1,15 @@
-import { isPostgresConfigured, isSupabaseConfigured } from "@/lib/env";
+import { isPostgresConfigured, isRemoteBackendConfigured, isSupabaseConfigured } from "@/lib/env";
 import * as local from "./local-store";
 import * as pg from "./pg-store";
+import * as remote from "./remote-store";
 import * as supa from "./supabase-store";
 import type { PhotoCategory } from "@/lib/constants";
 import type { Visibility } from "@/lib/types";
 
-export const getBackendMode = (): "supabase" | "postgres" | "local" => {
+export const getBackendMode = (): "supabase" | "postgres" | "remote" | "local" => {
   if (isSupabaseConfigured()) return "supabase";
   if (isPostgresConfigured()) return "postgres";
+  if (isRemoteBackendConfigured()) return "remote";
   return "local";
 };
 
@@ -15,6 +17,7 @@ export const getCurrentUser = () => {
   const mode = getBackendMode();
   if (mode === "supabase") return supa.supaGetCurrentUser();
   if (mode === "postgres") return pg.pgGetCurrentUser();
+  if (mode === "remote") return remote.remoteGetCurrentUser();
   return local.localGetCurrentUser();
 };
 
@@ -94,6 +97,7 @@ export const listPhotographs = (opts: {
   const mode = getBackendMode();
   if (mode === "supabase") return supa.supaListPhotographs(opts);
   if (mode === "postgres") return pg.pgListPhotographs(opts);
+  if (mode === "remote") return remote.remoteListPhotographs(opts);
   return local.localListPhotographs(opts);
 };
 
@@ -101,6 +105,7 @@ export const getPhotographById = (id: string, viewerId?: string | null) => {
   const mode = getBackendMode();
   if (mode === "supabase") return supa.supaGetPhotographById(id, viewerId);
   if (mode === "postgres") return pg.pgGetPhotographById(id, viewerId);
+  if (mode === "remote") return remote.remoteGetPhotographById(id).then((r) => r.photograph);
   return local.localGetPhotographById(id, viewerId);
 };
 
@@ -157,6 +162,7 @@ export const listInterpretationsForPhoto = (photoId: string, viewerId?: string |
   const mode = getBackendMode();
   if (mode === "supabase") return supa.supaListInterpretationsForPhoto(photoId);
   if (mode === "postgres") return pg.pgListInterpretationsForPhoto(photoId, viewerId);
+  if (mode === "remote") return remote.remoteGetPhotographById(photoId).then((r) => r.interpretations);
   return local.localListInterpretationsForPhoto(photoId, viewerId);
 };
 

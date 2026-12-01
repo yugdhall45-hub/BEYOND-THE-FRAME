@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  getBackendMode,
   getCurrentUser,
   getFollowLists,
   getNotifications,
@@ -8,6 +9,7 @@ import {
   listInterpretationsByUser,
   listPhotographs,
 } from "@/lib/data";
+import { remoteGetDashboardBundle } from "@/lib/data/remote-store";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +50,23 @@ export default async function DashboardPage({
           </Link>
         </div>
       </div>
+    );
+  }
+
+  if (getBackendMode() === "remote") {
+    const bundle = await remoteGetDashboardBundle();
+    return (
+      <DashboardClient
+        profile={user}
+        initialPhotos={bundle?.photos ?? []}
+        initialInterpretations={bundle?.interpretations ?? []}
+        initialSaved={bundle?.saved ?? []}
+        initialCollections={bundle?.collections ?? []}
+        followers={bundle?.followers ?? []}
+        following={bundle?.following ?? []}
+        initialNotifications={bundle?.notifications ?? []}
+        defaultTab={params.tab}
+      />
     );
   }
 
