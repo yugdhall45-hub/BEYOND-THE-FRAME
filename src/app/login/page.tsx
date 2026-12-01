@@ -118,7 +118,7 @@ function LoginForm() {
           </button>
         </form>
 
-        {mode === "local" && (
+        {mode !== "supabase" && (
           <div className="border-t border-[#ddd4c6] pt-6 space-y-3">
             <p className="text-[11px] uppercase tracking-[0.14em] text-[#6f6b63] text-center">
               Quick Demo Access (Curated Photographer)

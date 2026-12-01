@@ -10,6 +10,11 @@ export function isSupabaseConfigured(): boolean {
   }
 }
 
+export function isPostgresConfigured(): boolean {
+  const dbUrl = process.env.DATABASE_URL?.trim();
+  return Boolean(dbUrl && (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")));
+}
+
 export function getSessionSecret(): string {
   return (
     process.env.BTF_SESSION_SECRET?.trim() ||

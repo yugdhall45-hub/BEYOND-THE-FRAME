@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
+import type { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "./local-auth";
 
+const require = createRequire(import.meta.url);
 let dbInstance: DatabaseSync | null = null;
 
 function getDbPath(): string {
@@ -16,7 +18,8 @@ function getDbPath(): string {
 
 export function getLocalDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
-  const db = new DatabaseSync(getDbPath());
+  const { DatabaseSync: SqliteDb } = require("node:sqlite") as typeof import("node:sqlite");
+  const db = new SqliteDb(getDbPath());
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA journal_mode = WAL;");
   initSchema(db);

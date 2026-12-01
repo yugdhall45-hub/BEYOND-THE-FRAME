@@ -3,8 +3,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/data";
-import { isSupabaseConfigured } from "@/lib/env";
+import { isPostgresConfigured, isSupabaseConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { pgSaveMediaFile } from "@/lib/data/pg-store";
 
 const ALLOWED_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -69,6 +70,11 @@ export async function POST(request: Request) {
       }
       const { data: pub } = supabase.storage.from(bucket).getPublicUrl(storagePath);
       return NextResponse.json({ url: pub.publicUrl });
+    }
+
+    if (isPostgresConfigured()) {
+      await pgSaveMediaFile(bucket, filename, file.type, buffer);
+      return NextResponse.json({ url: `/api/media/${bucket}/${filename}` });
     }
 
     const uploadDir = path.join(process.cwd(), ".data", "uploads", bucket);

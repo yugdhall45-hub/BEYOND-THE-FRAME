@@ -5,7 +5,7 @@ import type { NotificationItem, Profile } from "@/lib/types";
 
 interface AuthContextValue {
   user: Profile | null;
-  mode: "supabase" | "local";
+  mode: "supabase" | "postgres" | "local";
   loading: boolean;
   notifications: NotificationItem[];
   unreadCount: number;
@@ -29,7 +29,7 @@ const AuthContext = createContext<AuthContextValue>({
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<Profile | null>(null);
-  const [mode, setMode] = useState<"supabase" | "local">("local");
+  const [mode, setMode] = useState<"supabase" | "postgres" | "local">("local");
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
